@@ -31,7 +31,7 @@
 
 // data block , for read only lookup
 // it will not modify the vpc
- data "aws_vpc" default{
+ data "aws_vpc" "default"{
   default = true
  }
 
@@ -39,7 +39,7 @@
  resource "aws_security_group" "agent_normal"{
   name = "ebpf_agent_normal"
   description = "Normal runtime SG for eBPF flow analyzer"
-  vpc_id = data.aws.vpc_default.id
+  vpc_id = data.aws_vpc.default.id
 
 // allow certains ip to access ec2 instance
 // only allow my ip
@@ -53,7 +53,7 @@
 
 // allow all ips to exit from ec2 instance
 // 0.0.0.0 for all outbounds
-  egress = {
+  egress  {
     from_port = 0
     to_port = 0
     protocol = "-1"
@@ -65,7 +65,7 @@
  resource "aws_security_group" "agent_quarantine" {
    name= "ebpf-agent-quarantine"
    description = "Isolation SG applied by Go agent on anomaly"
-   vpc_id = data.aws.vpc.default.id
+   vpc_id = data.aws_vpc.default.id
  }
 
 // something like print statement , for opentofu terminal
