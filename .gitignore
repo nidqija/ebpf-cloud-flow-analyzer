@@ -13,3 +13,14 @@ override.tf.json
 .terraformrc
 terraform.rc
 *.tfplan
+
+# eBPF generated headers & build artifacts
+agents/ebpf/vmlinux.h
+*.o
+*.elf
+
+# Optional: bpf2go generated files (remove if you prefer committing them)
+*_bpfel.go
+*_bpfeb.go
+*_bpfel.o
+*_bpfeb.o
