@@ -41,7 +41,7 @@ int count_packets(struct xdp_md *ctx){
     }
 
     // parse any ipv4 packet header
-    struct ipdhr *ip = (void *)(eth + 1);
+    struct iphdr *ip = (void *)(eth + 1);
     
 
     // check if the the ipv4 packet header has reached the end of packet header data
