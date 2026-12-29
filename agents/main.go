@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"flag"
 	"log"
@@ -9,10 +10,23 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/cilium/ebpf/link"
 )
 
+
+// helper function to call quarantine instance in case if a sudden spike of packet trasmitted is recorded
+func quarantineInstance(ctx context.Context , client *ec2.Client, instanceID, quarantineSG string) error{
+	_, err := client.ModifyInstanceAttribute(ctx, &ec2.ModifyInstanceAttributeInput {
+		InstanceId: aws.String(instanceID),
+		Groups: []string{quarantineSG},
+	})
+
+
+	return err
+};
 
 func main(){
 
@@ -22,10 +36,35 @@ func main(){
 	ifaceName := flag.String("iface", "eth0" , "Network interface to attach XDP program to")
 	threshold := flag.Float64("threshold", 20.0, "Packets per second (PPS) threshold to trigger anomaly alert")
 	intervalSec := flag.Int("interval" , 2 , "Polling interval in seconds")
+	instanceId := flag.String("instance_id" , "" , "Used for defining default instance id to be used during runtime, points which ec2 instance we are using to do the metrics")
+	quarantine_sg := flag.String("quarantine_sg" , "", "used to specify which security group we are using to do the telemetry")
+	region := flag.String("region" , "ap-southeast-1", "specify aws region the ec2 instance is sitting under")
 	dryRun := flag.Bool("dry-run" , true , "Log anomaly alerts without calling AWS EC2 API")
 	flag.Parse()
 
 	
+	// defined variable for  ec2 client in aws sdk
+	var ec2Client *ec2.Client
+
+	// if dry run is false , perform checks on instance id and security group params
+	if !*dryRun {
+		if *instanceId == "" || *quarantine_sg == "" {
+			log.Fatal("-instance_id and -quarantine_sg are required when -dry-run=False")
+		}
+
+		// load the default config 
+		cfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion(*region))
+
+		if err != nil {
+			log.Fatalf("Loading aws config: %v", err )
+		}
+
+		ec2Client = ec2.NewFromConfig(cfg)
+	}
+
+	quarantined := false
+
+
 	var objs flowObjects
 
 	// loads the bytecode into linux kernel, runs ebpf verifier
@@ -113,6 +152,17 @@ func main(){
 				// logs alert if packet threshold exceeds high level config , different circumstances differ based on high level config, 
 				if pps > *threshold {
 					log.Printf("[ALERT] src_ip=%15s delta = %d pps=%.1f (threshold=%.1f) dry_run=%v", ipStr, delta, pps , *threshold, *dryRun)
+
+					// if dry run is false , perform this telemetry instead
+					if !*dryRun && !quarantined {
+						log.Printf("[ACTION] Quarantining instance %s -> %s", *instanceId, *quarantine_sg)
+						if err := quarantineInstance(context.Background(), ec2Client, *instanceId, *quarantine_sg); err != nil {
+							log.Printf("[ERROR] quarantine failed: %v", err)
+						} else {
+							quarantined = true
+							log.Printf("[SUCCESS] Instance %s isolated in %s", *instanceId, *quarantine_sg)
+						}
+					}
 				} else {
 					log.Printf("src_ip=%-15s delta=%d pps=%.1f total=%d",
 						ipStr, delta, pps, val)

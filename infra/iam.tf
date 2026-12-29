@@ -24,7 +24,11 @@ data "aws_iam_policy_document" "quarantine_policy" {
   statement {
     sid       = "AllowModifyInstanceSecurityGroup"
     actions   = ["ec2:ModifyInstanceAttribute"]
-    resources = [data.aws_instance.target.arn]
+    resources = [
+      data.aws_instance.target.arn,
+      aws_security_group.agent_quarantine.arn,
+      aws_security_group.agent_normal.arn,
+      ]
   }
 
 
