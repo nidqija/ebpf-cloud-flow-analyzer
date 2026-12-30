@@ -4,18 +4,20 @@ import (
 	"context"
 	"encoding/binary"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/cilium/ebpf/link"
 )
-
 
 // helper function to call quarantine instance in case if a sudden spike of packet trasmitted is recorded
 func quarantineInstance(ctx context.Context , client *ec2.Client, instanceID, quarantineSG string) error{
@@ -26,7 +28,18 @@ func quarantineInstance(ctx context.Context , client *ec2.Client, instanceID, qu
 
 
 	return err
-};
+}
+
+// helper function to send alert if critical packet tranmission is seen
+func sendAlert(ctx context.Context, client *sns.Client, topicArn , subject , message string) error {
+	_, err := client.Publish(ctx, &sns.PublishInput{
+		TopicArn: aws.String(topicArn),
+		Subject: aws.String(subject),
+		Message: aws.String(message),
+	})
+
+	return err
+}
 
 func main(){
 
@@ -39,12 +52,18 @@ func main(){
 	instanceId := flag.String("instance_id" , "" , "Used for defining default instance id to be used during runtime, points which ec2 instance we are using to do the metrics")
 	quarantine_sg := flag.String("quarantine_sg" , "", "used to specify which security group we are using to do the telemetry")
 	region := flag.String("region" , "ap-southeast-1", "specify aws region the ec2 instance is sitting under")
+	send_sns_alert := flag.String("sns_alert", "" , "used to send alerts via aws sns to alert user of critical packet transmission")
 	dryRun := flag.Bool("dry-run" , true , "Log anomaly alerts without calling AWS EC2 API")
 	flag.Parse()
 
 	
+
+	
 	// defined variable for  ec2 client in aws sdk
 	var ec2Client *ec2.Client
+	var snsClient *sns.Client
+
+	
 
 	// if dry run is false , perform checks on instance id and security group params
 	if !*dryRun {
@@ -60,6 +79,10 @@ func main(){
 		}
 
 		ec2Client = ec2.NewFromConfig(cfg)
+
+		if *send_sns_alert != ""{
+		snsClient = sns.NewFromConfig(cfg)
+		}
 	}
 
 	quarantined := false
@@ -155,6 +178,24 @@ func main(){
 
 					// if dry run is false , perform this telemetry instead
 					if !*dryRun && !quarantined {
+
+						// if sns client is not null ( has parameters )
+						if snsClient != nil {
+						
+						alertCtx, cancel := context.WithTimeout(context.Background(), 3 *time.Second)
+						subject := fmt.Sprintf("[eBPF] Quarantining %s" , *instanceId)
+						msg := fmt.Sprintf("Instance: %s\nSource IP: %s\nDelta: %d\nPPS: %.1f (threshold: %.1f)\nQuarantine SG: %s\nAlert Reason: Suspicious connection", *instanceId, ipStr, delta, pps, *threshold, *quarantine_sg)
+
+						if err := sendAlert(alertCtx, snsClient, *send_sns_alert, subject, msg); err != nil {
+							log.Printf("[ERROR] SNS publish failed: %v", err)
+						} else {
+							log.Printf("[ALERT SENT] Published SNS alert to %s", *send_sns_alert)
+						}
+						cancel()
+					}
+
+						
+
 						log.Printf("[ACTION] Quarantining instance %s -> %s", *instanceId, *quarantine_sg)
 						if err := quarantineInstance(context.Background(), ec2Client, *instanceId, *quarantine_sg); err != nil {
 							log.Printf("[ERROR] quarantine failed: %v", err)

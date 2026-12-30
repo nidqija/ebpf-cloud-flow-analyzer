@@ -37,6 +37,14 @@ data "aws_iam_policy_document" "quarantine_policy" {
     actions   = ["ec2:DescribeInstances"]
     resources = ["*"]
   }
+
+  // add iam policty to allow publish alerts to aws sns topic
+  // this is for any critical announcement 
+  statement {
+    sid = "AllowPublishAlerts"
+    actions = ["sns:Publish"]
+    resources = [aws_sns_topic.alerts.arn]
+  }
 }
 
 // define policy that will be attached to ec2 instance
