@@ -1,0 +1,13 @@
+global:
+  # ping the api every 5 seconds
+  scrape_interval: 5s     
+
+  # evaluate every metrics every 5 seconds
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: "ebpf-agent"
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "47.130.131.54:2112" # [IP_ADDRESS of EC2]
