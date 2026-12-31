@@ -51,6 +51,14 @@ resource "aws_security_group" "agent_normal" {
     cidr_blocks = [var.my_ip]
   }
 
+   ingress {
+    description = "Prometheus Telemetry"
+    from_port   = 2112
+    to_port     = 2112
+    protocol    = "tcp"
+    cidr_blocks = [var.my_ip]
+  }
+
   // allow all ips to exit from ec2 instance
   // 0.0.0.0 for all outbounds
   egress {
