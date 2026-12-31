@@ -11,7 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
+	"net/http"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -54,9 +55,18 @@ func main(){
 	region := flag.String("region" , "ap-southeast-1", "specify aws region the ec2 instance is sitting under")
 	send_sns_alert := flag.String("sns_alert", "" , "used to send alerts via aws sns to alert user of critical packet transmission")
 	dryRun := flag.Bool("dry-run" , true , "Log anomaly alerts without calling AWS EC2 API")
+	metricsAddr := flag.String("metrics_addr" , ":2112", "Address to expose Prometheus /metrics")
 	flag.Parse()
+	// simple go function to startup metrics , listen the ap
+	go func(){
+		http.Handle("/metrics" , promhttp.Handler())
+		log.Printf("Serving Prometheus metrics on %s/metrics.", *metricsAddr)
 
-	
+		if err := http.ListenAndServe(*metricsAddr , nil); err != nil {
+			log.Fatalf("Metrics server failed: %v", err)
+		}
+	}()
+
 
 	
 	// defined variable for  ec2 client in aws sdk
@@ -172,8 +182,14 @@ func main(){
 				// packets per second for this ip during the window
 				pps := float64(delta) / interval.Seconds()
 
+				// added value for prometheus variables to display the metrics to dashboard
+				packetsTotal.WithLabelValues(ipStr).Set(float64(val))
+				packetPPS.WithLabelValues(ipStr).Set(pps)
+
 				// logs alert if packet threshold exceeds high level config , different circumstances differ based on high level config, 
 				if pps > *threshold {
+					// start incrementing alerts total in prometheus , same as count in ebpf
+					alertsTotal.Inc()
 					log.Printf("[ALERT] src_ip=%15s delta = %d pps=%.1f (threshold=%.1f) dry_run=%v", ipStr, delta, pps , *threshold, *dryRun)
 
 					// if dry run is false , perform this telemetry instead
@@ -182,7 +198,7 @@ func main(){
 						// if sns client is not null ( has parameters )
 						if snsClient != nil {
 						
-						alertCtx, cancel := context.WithTimeout(context.Background(), 3 *time.Second)
+						alertCtx, cancel := context.WithTimeout(context.Background(), 10 *time.Second)
 						subject := fmt.Sprintf("[eBPF] Quarantining %s" , *instanceId)
 						msg := fmt.Sprintf("Instance: %s\nSource IP: %s\nDelta: %d\nPPS: %.1f (threshold: %.1f)\nQuarantine SG: %s\nAlert Reason: Suspicious connection", *instanceId, ipStr, delta, pps, *threshold, *quarantine_sg)
 
@@ -191,6 +207,8 @@ func main(){
 						} else {
 							log.Printf("[ALERT SENT] Published SNS alert to %s", *send_sns_alert)
 						}
+
+						
 						cancel()
 					}
 
@@ -201,6 +219,8 @@ func main(){
 							log.Printf("[ERROR] quarantine failed: %v", err)
 						} else {
 							quarantined = true
+							// set the quarantine gauge to true
+							quarantinedGauge.Set(1)
 							log.Printf("[SUCCESS] Instance %s isolated in %s", *instanceId, *quarantine_sg)
 						}
 					}
